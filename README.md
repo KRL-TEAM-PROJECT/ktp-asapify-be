@@ -1,34 +1,36 @@
 # ASAPify backend
 
-Operator API for the `KRL-TEAM-PROJECT/ktp-asapify-fe` frontend, deployed to Cloud Run in Jakarta.
-Shipping this API does not mean the satellite detection system is operational.
+The API and the risk engine behind https://hack2skill-510921.web.app (frontend: `KRL-TEAM-PROJECT/ktp-asapify-fe`),
+on Cloud Run in Jakarta, project `hack2skill-510921`. Every 10 minutes the engine reads Himawari-9 and GK2A over 65
+peat regions of Sumatra and Kalimantan, rates each region SAFE < WARNING < ALERT (or NO_OBSERVABLE), asks a Gemini
+agent to check an ALERT against NASA FIRMS, and lets an operator publish the alert to the team's Telegram group.
 
-## Notification Engine v1 — 9 October 2026
+ASAPify is a hackathon prototype. Its thresholds are hypotheses checked on one night slot; it is not an operational
+early-warning system.
 
-Alerts go to the team's Telegram group: the ASAPify bot posts every alert an operator publishes there, and anyone
-who wants the information joins the group from the app's public join page. A Firestore outbox, Cloud Tasks with OIDC
-and a recovery sweep carry each message; the default mode is `dry_run`. See [NOTIFICATIONS.md](docs/NOTIFICATIONS.md).
-There are no personal subscriptions, inboxes or push messages.
+## Development freeze, 15 October 2026
 
-## Integration status, 13 October 2026
+Development is frozen at this state for the Google Cloud AI Builder Cup submission (17 October 2026). Until the
+submission, `main` only takes fixes for something broken in the live demo: no new features, refactors or dependency
+upgrades. The backlog is at the end of this page.
 
-| Component | Status |
+## Status at the freeze
+
+| Part | State |
 |---|---|
-| FastAPI `/api/v1`: health, regions, day archive, agent, decisions, operator access, notifications | Implemented; reads the engine's Firestore documents. The pixel grid / night / cluster API was removed on 15 Oct |
-| Authentication | Firebase ID token, verified email, custom claim `role=operator`; revocation checked |
-| Public read-only | `/api/v1/public/regions`, `/regions/{id}` (24 h at most), `/days`, `/days/{date}`: the map, region detail and day archive for everyone, without operator emails or decision notes, and without actions. Cached by the Hosting CDN (`s-maxage` 120 s, past days 1 day) so public traffic barely reaches Firestore |
-| Operator decision | Firestore transaction: decision, alert reservation, audit; a second decision is refused |
-| Telegram | The bot posts every published alert in the team's Telegram group(s); an operator links a group from the Regions page. No personal chats. `dry_run` until `gcp/telegram-live.sh` |
-| Cloud Run + GCS + Firestore + Artifact Registry | Live in `hack2skill-510921` since 9 Oct. Every merge to `main` that touches the API is tested and deployed by GitHub Actions (see [CLOUDSHELL.md](docs/CLOUDSHELL.md)). Firestore rules released 13 Oct (no direct browser access) |
-| Risk engine | 65 peat regions, Himawari-9 + GK2A every 10 minutes (the two satellites confirm each other; ALERT only at night with both agreeing), VIIRS + NASA POWER as support, Fuzzy MAUT, state machine, audit record per slot, hot pixels and nearby VIIRS per region, a day archive for the map's date picker. See [ENGINE.md](docs/ENGINE.md) |
-| Himawari/GK2A decoding | In the engine (`asapify_engine/satellites.py`, satpy), checked against VIIRS on one night slot; the older `pipeline/` code was removed on 15 Oct and stays in git history ([ENGINE.md](docs/ENGINE.md) maps one to the other) |
-| ADK/Gemini agent | `geospatial_analyst` on Vertex AI with `fetch_firms_data` (NASA FIRMS): automatic on entering ALERT and the Re-verify button, YAML checked before it is stored, hard daily quota |
-| Alert list/close | Not implemented; endpoints return 503 and are not used by the UI yet |
-| Cloud tests with real Firebase/Firestore/Telegram | Google sign-in proven live; 401/403 and the private worker verified. Publish, Telegram and the operator flow not tested yet (no data, bot not installed) |
+| Live version | `gh-4177130` (`main` after #14), deployed by GitHub Actions on every merge that touches the API |
+| Risk engine | Live since 14 Oct 2026. Cloud Scheduler `asapify-geo-tick` runs the worker every 10 minutes (minutes 5, 15, … 55): both satellites, contextual ΔBT, fusion, Fuzzy MAUT rules, state machine. ALERT needs a night view both satellites confirm; day, one satellite or disagreement stops at WARNING. VIIRS and NASA POWER only add support. See [ENGINE.md](docs/ENGINE.md) |
+| Day archive | One document per WIB day since 14 Oct 2026 23:45 WIB (the first full day is 15 Oct); the map's day player and calendar read it |
+| Verification agent | Gemini `geospatial_analyst` on Vertex AI with one tool, `fetch_firms_data`. Runs on entering ALERT and on the operator's Re-verify; hard daily quota (20) |
+| Operator API | `/api/v1/operator/*`: regions, region detail, day archive, agent, verify, decision, operator access, Telegram groups, delivery status. Firebase ID token with `role=operator`; revocation checked |
+| Public API | `/api/v1/public/*`: the map, region detail (24 h at most) and day archive for everyone, read-only, without operator emails or decision notes. `/api/v1/telegram/join` lists the group invite links. Responses are cached by the Hosting CDN (`s-maxage` 120 s, past days one day) |
+| Alerts | Telegram group only: the bot posts each published alert in the linked group(s). Linked on 15 Oct 2026 ("ASAPify Notified"); `NOTIFICATION_MODE=live`. See [NOTIFICATIONS.md](docs/NOTIFICATIONS.md) |
+| Operator access | Operators add and remove operators by email from the app's Admin tab (custom role `asapifyClaimsEditor`, `gcp/access-setup.sh`) |
+| Storage | Firestore database `asapify` (holds the project's free tier); rules deny every direct browser access. Slot records expire after 30 days |
+| Not built | Alert list and early close (`/operator/alerts*` return 503); WhatsApp, SMS, e-mail, push; backfill of days before 14 Oct |
 
-The engine covers **Sumatra + Kalimantan**: 65 peat regions, one 10-minute slot each, grouped by WIB day.
-
-Statuses are `SAFE` < `WARNING` < `ALERT`, plus `NO_OBSERVABLE` (compact codes `S`, `W`, `A`, `N`).
+Owner steps still open: save the group's invite link in the Admin tab (until then `/join` shows no group), and
+publish one verified region to see an alert arrive in the group.
 
 ## Local
 
@@ -36,14 +38,27 @@ Statuses are `SAFE` < `WARNING` < `ALERT`, plus `NO_OBSERVABLE` (compact codes `
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
-python -m pytest -q
+python -m pytest -q          # 147 tests, all offline
 uvicorn main:app --host 127.0.0.1 --port 8080
 ```
 
-`GET /api/v1/health` works without the cloud. Operator endpoints refuse requests without a token.
-There is no login bypass, automatic demo seed or synthetic data in this service.
-Missing data returns `DATA_NOT_READY`, never a `SAFE` status.
+`GET /api/v1/health` works without the cloud. Operator endpoints refuse requests without a token. There is no login
+bypass, automatic demo seed or synthetic data in this service. Missing data returns `DATA_NOT_READY`, never `SAFE`.
 
-Use the [GCP guide](docs/GCP.md) for deployment and [ENGINE.md](docs/ENGINE.md) for the engine. The image
-installs `requirements-api.txt`; `tools/build_regions.py` rebuilds the regions from the KHG peat shapefile in
-`tools/khg/`.
+## Documents
+
+- [ENGINE.md](docs/ENGINE.md): the engine, its validation, cost and limits, and where the old `pipeline/` code went.
+- [NOTIFICATIONS.md](docs/NOTIFICATIONS.md): the Telegram group, the outbox and the worker.
+- [GCP.md](docs/GCP.md): resources, IAM and the first setup of a project.
+- [CLOUDSHELL.md](docs/CLOUDSHELL.md): the Cloud Shell runner, image-only updates and automatic deployment.
+
+The image installs `requirements-api.txt`. `tools/build_regions.py` rebuilds the regions from the KHG peat shapefile
+in `tools/khg/`; `tools/set_operator.py` grants the very first operator.
+
+## Backlog after the submission
+
+1. Calibrate the ΔBT thresholds (3 K / 8 K) against more VIIRS nights and daytime slots, using the day archive; add
+   night streaks and neighbour support.
+2. Alert list and early close; a higher-resolution peat map for the "on peat" mark.
+3. Backfill the day archive before 14 Oct 2026 from the satellites' public archives, if the cost is worth it.
+4. Load-test the public reads and the Telegram path; an image retention policy in Artifact Registry.

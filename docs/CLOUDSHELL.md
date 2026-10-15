@@ -1,18 +1,18 @@
 # Deploying ASAPify from Cloud Shell
 
 Fixed target: project `hack2skill-510921`, Jakarta region `asia-southeast2`, database `asapify`.
-The runner handles the API, worker, queue, indexes and the recovery scheduler. Notifications stay `dry_run`;
-Telegram is disabled until `gcp/telegram-live.sh`. This deployment does not implement the satellite/AI pipeline.
+The runner handles the API, worker, queue, index and the recovery scheduler, and starts in `dry_run`; Telegram is
+switched on separately with `gcp/telegram-live.sh`. The engine's schedule and TTL come from `gcp/geo-setup.sh`.
 
-## Status, 13 October 2026
+## History up to the freeze (15 October 2026)
 
-- 9 Oct: Fitroh ran the `backend` stage and set up Hosting. The API, worker, queue, three indexes and the
-  sweep schedule are live. The FE is deployed by GitHub Actions in the FE repo (see `docs/GCP.md` there).
-- 12 Oct: the API and worker image was replaced with `main` `c55a14c` (tag `fix-20261012-113615`) using
-  "Image-only update" below. Mode stayed `dry_run`; Telegram and FCM stayed off.
-- 13 Oct: automatic deployment is active (see "Automatic deployment" below); first run deployed `gh-dfc52e1`.
-- Not done yet: Firestore rules were never released, Secret Manager is empty (no Telegram bot yet),
-  and the data bucket is empty, so the live map shows `DATA_NOT_READY`.
+- 9 Oct: Fitroh ran the `backend` stage and set up Hosting. API, worker, queue, indexes and the sweep schedule live.
+- 12 Oct: image replaced by hand with "Image-only update" below.
+- 13 Oct: automatic deployment active (see below); Firestore rules released (no direct browser access).
+- 14 Oct: the geostationary engine, operator access and the day archive deployed; `geo-setup.sh` and
+  `access-setup.sh` run by the owner.
+- 15 Oct: Telegram switched on with `telegram-live.sh`; the alert group linked; public read-only API deployed.
+  Development frozen at `gh-4177130`.
 
 ## 1. Open Cloud Shell and get the source
 
@@ -120,7 +120,6 @@ VITE_FIREBASE_API_KEY=COPY_FROM_WEB_APP
 VITE_FIREBASE_AUTH_DOMAIN=hack2skill-510921.firebaseapp.com
 VITE_FIREBASE_PROJECT_ID=hack2skill-510921
 VITE_FIREBASE_APP_ID=COPY_FROM_WEB_APP
-VITE_FIREBASE_MESSAGING_SENDER_ID=950889990251
 VITE_PROVINCES_LAYER_URL=/mock/provinces.geojson
 ```
 
@@ -142,13 +141,13 @@ public invokers, stop and ask an admin to choose an access design; the runner ne
 Do not use this stage on an `asapify` database that another application uses with different rules. Hosting
 replaces the project's default site content with ASAPify; make sure that is the intended site. Review the plan first.
 
-On success, the runner checks HTTP for the home page, `/notifications`, health through the rewrite, and refusal of
-anonymous operator access. Expected URL after success: `https://hack2skill-510921.web.app/join`.
+On success, the runner checks HTTP for the home page and an app route, health through the rewrite, and refusal of
+anonymous operator access. Expected URL after success: `https://hack2skill-510921.web.app/`.
 Do not call it live before the deployment and those checks pass.
 
 ## 4. Verify accounts and data
 
-Open `/join` without signing in; it lists the Telegram groups that have an invite link. An admin
+Open the map and `/join` without signing in; `/join` lists the Telegram groups that have an invite link. An admin
 must check the UID/email in Firebase Authentication before using `tools/set_operator.py` to grant the
 operator role. The runner never grants a role to any user account automatically.
 
@@ -158,8 +157,8 @@ To repeat only the backend checks:
 python3 -m gcp.cloudshell verify --apply
 ```
 
-HTTP checks do not prove that sign-in, Firestore transactions, provider delivery or the satellite pipeline work.
-Without pipeline data, `DATA_NOT_READY` is the expected state. Continue with the integration tests in
+HTTP checks do not prove that sign-in, Firestore transactions, Telegram delivery or the engine work. Before the
+first geo tick, `DATA_NOT_READY` is the expected state. Continue with the integration tests in
 `docs/NOTIFICATIONS.md` before enabling real channels. Record the URL and the first error message for diagnosis;
 never copy tokens or logs that contain secrets.
 

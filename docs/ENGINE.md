@@ -96,10 +96,16 @@ read). New hours are written per region to `hours` and summarised as `power` on 
   pixels (`[lat, lon, ΔBT]`) and VIIRS (`[lat, lon, minutes from the slot]`) of the regions with a hot pixel, as one
   compact JSON string per slot under its WIB time `HHMM`.
   A slot is kept under 7,000 characters (pixels and VIIRS are cut first, then the weakest regions; `trimmed` says
-  so), so a day stays under Firestore's 1 MiB. `alert` / `warning` mark the day for the calendar.
+  so), so a day stays under Firestore's 1 MiB. `alert` / `warning` mark the day for the calendar. The archive
+  started at the first geo tick after it was deployed, 14 Oct 2026 23:45 WIB; earlier days were not archived.
 - **Reads.** `GET /api/v1/operator/days?month=YYYY-MM` lists a month's days and the first and last day;
   `GET /api/v1/operator/days/{date}` returns one day in one read; `GET /api/v1/operator/regions/{id}?date=YYYY-MM-DD`
   returns that region's slots of the day (slot records are kept 30 days).
+- **Public reads.** `/api/v1/public/regions`, `/public/regions/{id}` (24 hours at most, or `?date=`), `/public/days`
+  and `/public/days/{date}` return the same payloads to anyone, read-only (`asapify_api/public_routes.py`): operator
+  emails are dropped and a decision keeps only its action and time. Every response is
+  `Cache-Control: public, max-age=60, s-maxage=120` (a past day `s-maxage=86400`), so Firebase Hosting's CDN serves
+  repeat visits.
 
 ## Validation: 11 October 2026, 18:10 UTC
 
@@ -133,8 +139,9 @@ before trusting any number.
 - **Firestore** (`asapify` holds the project's free tier): about 65 slot records + 65 state updates per slot,
   ~19k writes a day, plus ~1.6k for POWER. That is around the free 20k writes a day, so expect cents a month.
   Slot records carry `expire_at` for a TTL policy that drops them after 30 days (TTL deletes are billed, also cents).
-  The region page reads 6 slot records per hour shown (24 h by default, at most 72 h = 432 reads; one day by date =
-  at most 144). The day archive adds one write per slot (144 a day); the map reads one document per day it opens and
+  The region page reads 6 slot records per hour shown (24 h by default, at most 72 h = 432 reads for an operator,
+  24 h = 144 for the public; one day by date = at most 144). Public reads are cached by the Hosting CDN, so a busy
+  public page costs a handful of reads every two minutes rather than one per visitor. The day archive adds one write per slot (144 a day); the map reads one document per day it opens and
   at most 33 per calendar month shown. A day is at most 1 MiB and is kept without TTL: under 365 MiB a year in the
   worst case, against Firestore's free 1 GiB.
 - **Open-Meteo**: one request with 65 locations per hour, about 1,560 of the 10,000 free calls a day.

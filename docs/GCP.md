@@ -1,7 +1,8 @@
 # Deploying ASAPify to Google Cloud
 
 This guide is for a dedicated ASAPify project that is active and linked to billing.
-The `hack2skill-510921` project has been live since 9 October 2026; see [CLOUDSHELL.md](CLOUDSHELL.md) for its status.
+The `hack2skill-510921` project has been live since 9 October 2026 and is frozen at the state in the
+[README](../README.md) since 15 October 2026; see [CLOUDSHELL.md](CLOUDSHELL.md) for routine updates.
 
 To run every stage at once from the user's Cloud Shell account, see the
 [Cloud Shell runner](CLOUDSHELL.md). The runner provides the plan, backend deploy, Hosting deploy and smoke checks.
@@ -12,7 +13,7 @@ To run every stage at once from the user's Cloud Shell account, see the
 |---|---|
 | Cloud Run | `asapify-api`, Jakarta `asia-southeast2`, 1 vCPU, 512 MiB, min 0/max 2 |
 | Firestore Native | Database named `asapify`, Jakarta, delete protection |
-| GCS | `<PROJECT_ID>-asapify-data`, uniform IAM, public access prevention |
+| GCS | `<PROJECT_ID>-asapify-data`, uniform IAM, public access prevention (created, no longer read by the API) |
 | Build staging/logs | `<PROJECT_ID>-asapify-builds`, private |
 | Artifact Registry | Docker repository `asapify`, Jakarta |
 | Runtime account | `asapify-api`: datastore.user + firebaseauth.viewer, read-only data bucket |
@@ -20,7 +21,7 @@ To run every stage at once from the user's Cloud Shell account, see the
 
 The datastore.user role applies to the whole project, so use a project dedicated to ASAPify.
 The scripts create no service-account JSON key, no Owner/Editor runtime account, no member invitation,
-no new billing, VM, Redis or ingest cron. Schedulers/agents wait for a validated pipeline.
+no new billing, VM or Redis. The engine's schedules come from `gcp/geo-setup.sh` (see [ENGINE.md](ENGINE.md)).
 
 ## 1. Choose the project and check costs
 
@@ -28,9 +29,9 @@ Open Cloud Shell in the right project. The setup account needs permission to cre
 add IAM bindings, and `iam.serviceAccounts.actAs` on both service accounts. Run it as an authorised project
 admin; the scripts never grant admin rights to other users.
 
-Make sure billing is active, then create a budget and notifications at the threshold agreed with Harris.
-A budget alert is not an automatic spending cap; min 0/max 2 does not guarantee zero cost either.
-There is no live cost estimate yet: pixel count, satellite data volume and verification frequency are not measured.
+Make sure billing is active, then create a budget and notifications at the threshold the team agreed (done for
+`hack2skill-510921`). A budget alert is not an automatic spending cap; min 0/max 2 does not guarantee zero cost
+either. The measured cost of the engine and its guardrails are in [ENGINE.md](ENGINE.md) (Cost and limits).
 
 From a checkout of the backend branch:
 
@@ -71,7 +72,7 @@ python tools/set_operator.py --project "$ASAPIFY_PROJECT_ID" --uid 'VERIFIED_UID
 
 No email from a chat gets access automatically. The operator signs out and in again to refresh the claim.
 
-After that, operators add teammates on the Regions page (Operator access, `asapify_api/access_routes.py`):
+After that, operators add teammates in the app's Admin tab (Operator access, `asapify_api/access_routes.py`):
 - An existing, verified Google account becomes an operator at once.
 - Any other address waits in `operator_access` and becomes an operator at its first sign-in; the web app calls
   `POST /api/v1/access/activate` and refreshes the token.
@@ -115,16 +116,10 @@ The engine writes its own data: Cloud Scheduler calls the worker's geo tick ever
 The old inline Telegram path was replaced by a multi-channel outbox. Follow [NOTIFICATIONS.md](NOTIFICATIONS.md)
 for the worker, Cloud Tasks, the Telegram group, the Firestore index and cloud tests.
 
-## Remaining required work
+## After the freeze
 
-1. Align the Sumatra/Kalimantan scope and night window decision with the team; record it in the worklog.
-2. Calibrate the Himawari/GK2A thresholds against more VIIRS nights and daytime slots (one night checked, see ENGINE.md); add night streaks and neighbour support.
-3. Complete the ADK/Gemini agent with VIIRS/imagery evidence and tool limits; drop the old path's ToPeCAl dependency.
-4. Complete alert closing, outbox recovery, historical decision snapshots and signed image URL refresh.
-5. Test real tokens, concurrent Firestore transactions, an alert in the Telegram group, the container build and the Firebase rewrite.
-6. Only then add Cloud Scheduler for jobs that are runnable and idempotent.
-
-Do not describe this stage as an operational early-warning system or a validated end-to-end satellite/AI demo.
+The backlog is in the [README](../README.md). Do not describe this stage as an operational early-warning system:
+the thresholds rest on one validated night slot.
 
 ## Official references checked
 
