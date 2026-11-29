@@ -90,7 +90,7 @@ Statuses are `SAFE` < `WARNING` < `ALERT`, plus `NO_OBSERVABLE` (compact codes `
   16 October (shifted curves, no day or single-satellite cap, 15-minute cycle) apply from their deployment on;
   `tools/backtest_rules.py` shows how they would have rated the stored slots.
 - **Agent.** NASA FIRMS hotspots plus daytime GIBS imagery (a night observation is checked against the afternoon
-  before it), with a hard quota of 20 runs a day. Images never confirm a fire on their own.
+  before it), with a hard quota of 10 runs a day. Images never confirm a fire on their own.
 - **Unreviewed alerts.** A verification the agent CONFIRMED that no operator decided on within 2 hours goes to the
   group by itself while its region is still ALERT, labelled as not reviewed by an operator. A team that wants every
   message checked has to decide within that time; NEEDS_MANUAL_REVIEW and REJECTED never go out on their own.

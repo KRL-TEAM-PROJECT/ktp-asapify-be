@@ -511,7 +511,7 @@
     <ol class="tl reveal">
       <li class="tl__ev by-rule"><div class="tl__when">0 min</div><div class="tl__what">Himawari-9 and GK2A <b>scan the peat</b>.</div></li>
       <li class="tl__ev by-rule"><div class="tl__when">+20–30 min</div><div class="tl__what">The scan reaches ASAPify and the rules <b>set the status</b>.</div></li>
-      <li class="tl__ev by-ai"><div class="tl__when">Same tick</div><div class="tl__what">Entering Alert <b>starts the Gemini agent</b>: once a region a day, 20 runs a day in all.</div></li>
+      <li class="tl__ev by-ai"><div class="tl__when">Same tick</div><div class="tl__what">Entering Alert <b>starts the Gemini agent</b>: once a region a day, 10 runs a day in all.</div></li>
       <li class="tl__ev by-human"><div class="tl__when">Minutes later</div><div class="tl__what">The verification is ready: an operator can <b>publish or reject</b> it.</div></li>
       <li class="tl__ev by-auto"><div class="tl__when">+2 h after it</div><div class="tl__what">Confirmed, still Alert and undecided: ASAPify <b>posts it itself</b>, marked not reviewed.</div></li>
       <li class="tl__ev is-end"><div class="tl__when">+12 h after the scan</div><div class="tl__what">Publishing <b>closes</b>; rejecting still works, and the agent can run again.</div></li>
@@ -561,7 +561,7 @@
       <tbody>
         <tr><td>Cloud Scheduler</td><td class="wrap">Drives the engine and the delivery recovery</td><td class="wrap"><code>asapify-geo-tick</code> at minutes 5, 20, 35, 50; <code>asapify-engine-tick</code> every 15 minutes; <code>asapify-notification-recovery</code> every minute</td></tr>
         <tr><td>Cloud Tasks</td><td class="wrap">Carries each Telegram post to the worker</td><td class="wrap">Queue <code>asapify-notifications</code>, OIDC as <code>asapify-task</code></td></tr>
-        <tr><td>Gemini Enterprise Agent Platform</td><td class="wrap">Gemini 3.5 Flash for the verification agent built with the Agent Development Kit</td><td class="wrap">Location <code>global</code>; a hard quota of 20 runs a day</td></tr>
+        <tr><td>Gemini Enterprise Agent Platform</td><td class="wrap">Gemini 3.5 Flash for the verification agent built with the Agent Development Kit</td><td class="wrap">Location <code>global</code>; a hard quota of 10 runs a day</td></tr>
         <tr><td>Artifact Registry</td><td class="wrap">One Docker image for both Cloud Run services</td><td class="wrap"><code>asapify/api</code>, tagged <code>gh-</code> plus the commit</td></tr>
         <tr><td>Cloud Logging</td><td class="wrap">Structured JSON lines: ticks, webhook outcomes, automatic publications</td><td class="wrap">The webhook log never holds a code, chat id or message text</td></tr>
         <tr><td>IAM and Workload Identity Federation</td><td class="wrap">GitHub Actions deploy without a service-account key</td><td class="wrap">Pool <code>github-actions</code>; <code>asapify-be-deployer</code> and <code>asapify-firebase-deployer</code></td></tr>
@@ -616,7 +616,7 @@
       <div class="card"><span class="n">7</span><b>Fuzzy rules</b><p>Trapezoids give Safe, Warning, Alert; Fuzzy MAUT weighs the mean 0.6 and the strongest view up to 0.4. Safe &lt; 1.95 K ≤ Warning &lt; 6.95 K ≤ Alert.</p></div>
       <div class="card"><span class="n">8</span><b>Support</b><p>VIIRS hotspots near a hot pixel and NASA POWER skin temperature can only raise Alert, never lower it.</p></div>
       <div class="card"><span class="n">9</span><b>Save it</b><p>State machine, slot record, status change and the day archive, in one Firestore batch (<code>fsm.py</code>, <code>repo.py</code>).</p></div>
-      <div class="card hot"><span class="n">10</span><b>Ask the agent</b><p>A region that entered Alert queues a Gemini run.</p><div class="branch alert">Once per region in 24 h, 20 runs a day, 60 s of the tick left.</div></div>
+      <div class="card hot"><span class="n">10</span><b>Ask the agent</b><p>A region that entered Alert queues a Gemini run.</p><div class="branch alert">Once per region in 24 h, 10 runs a day, 60 s of the tick left.</div></div>
     </div>
     <div class="snake-foot reveal">
       <span><b>NASA POWER tick</b>, every 15 min: new hours per region, dryness z and the humidity normal (<code>ingest.py</code>).</span>

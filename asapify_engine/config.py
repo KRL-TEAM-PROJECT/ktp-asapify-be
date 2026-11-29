@@ -18,7 +18,7 @@ class Settings:
     # comma-separated FIRMS sources; NOAA-20 and NOAA-21 fly the same orbit about 50 minutes apart
     firms_source: str = field(default_factory=lambda: _env("FIRMS_SOURCE", "VIIRS_NOAA20_NRT,VIIRS_NOAA21_NRT"))
     gemini_model: str = field(default_factory=lambda: _env("GEMINI_MODEL", "gemini-3.5-flash"))
-    agent_daily_quota: int = field(default_factory=lambda: int(_env("AGENT_DAILY_QUOTA", "20")))
+    agent_daily_quota: int = field(default_factory=lambda: int(_env("AGENT_DAILY_QUOTA", "10")))
 
     @property
     def agent_ready(self) -> bool:

@@ -232,7 +232,7 @@ hypotheses until such ALERTs are checked against later VIIRS detections.
   worst case, against Firestore's free 1 GiB.
 - **Open-Meteo**: one request with 65 locations per hour, about 1,560 of the 10,000 free calls a day.
 - **FIRMS**: one request per source per slot, only when a region has a hot pixel.
-- **Gemini**: `AGENT_DAILY_QUOTA` (20 a day) taken in a transaction before any model call. Each run now carries two
+- **Gemini**: `AGENT_DAILY_QUOTA` (10 a day) taken in a transaction before any model call. Each run now carries two
   GIBS images (about 100-200 KB each, a few hundred input tokens) and one Open-Meteo request for the hot pixel.
 - **NASA GIBS**: public, no key, no charge; two WMS requests per agent run.
 
@@ -251,7 +251,7 @@ hypotheses until such ALERTs are checked against later VIIRS detections.
   quota resets (00:00 UTC); before 17 October 2026 it was dropped, so a region entering ALERT late in the UTC day could
   go 24 hours without a verification. Any other failure is still recorded, not retried.
 - Limits in code and in the database, not only in the prompt: a hard daily quota taken in a Firestore transaction
-  before any model call (`AGENT_DAILY_QUOTA`, default 20, per UTC day: it resets at 00:00 UTC = 07:00 UTC+7), at
+  before any model call (`AGENT_DAILY_QUOTA`, default 10, per UTC day: it resets at 00:00 UTC = 07:00 UTC+7), at
   most 3 tool calls and 4 model calls per run,
   1,280 output tokens per call, minimal thinking, a 44 s timeout, at most 15 hotspots shown to the model.
 - The YAML is parsed into `AgentVerdict`, then checked against what the tool really returned: the hotspot count and
@@ -318,7 +318,7 @@ use the backend path for real runs; `adk web` is for reading the instruction and
 | `FIRMS_SOURCE` | `VIIRS_NOAA20_NRT,VIIRS_NOAA21_NRT` | Optional |
 | `GEMINI_MODEL` | `gemini-3.5-flash` | Optional |
 | `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_LOCATION` | `TRUE`, `global` | Gemini is not served from asia-southeast2 |
-| `AGENT_DAILY_QUOTA` | `20` | Hard limit on agent runs per UTC day |
+| `AGENT_DAILY_QUOTA` | `10` | Hard limit on agent runs per UTC day |
 
 `gcp/agent-setup.sh` sets these once on both services; the deploy pipeline only swaps the image, so they stay.
 `gcp/geo-setup.sh` creates or updates the `asapify-geo-tick` job (every 15 minutes since 16 October; rerun it with
