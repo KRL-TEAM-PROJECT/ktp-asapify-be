@@ -14,6 +14,7 @@ operator sees. The model reports what it saw in `visual_evidence`; imagery never
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import re
 import time
@@ -389,8 +390,9 @@ def verify_region(repo: VerificationRepo, region: Region, now: datetime, *, trig
     settings = settings or Settings()
     if not settings.agent_ready:
         raise AgentNotConfigured()
-    doc = repo.get_region(region.id) or {}
-    record = (repo.get_slot(region.id, observed_at) if observed_at else None) or doc.get("latest")
+    record = repo.get_slot(region.id, observed_at) if observed_at else None
+    if not record:
+        record = (repo.get_region(region.id) or {}).get("latest")
     if not record:
         raise LookupError(f"{region.id} has no assessed slot yet")
     if repo.reserve_agent_call(now.date(), settings.agent_daily_quota) is None:
@@ -398,7 +400,22 @@ def verify_region(repo: VerificationRepo, region: Region, now: datetime, *, trig
     result = analyze_region(region, record, now, trigger=trigger, actor=actor, settings=settings, run=run,
                             look=look, weather=weather)
     repo.save_verification(region.id, result)
+    try:
+        _log_usage(result, now)
+    except (KeyError, OSError, TypeError, ValueError):
+        pass  # A malformed timestamp or a closed log stream must not invalidate an already committed result.
     return result
+
+
+def _log_usage(result: dict, now: datetime) -> None:
+    """One bounded summary per stored verification. Never log location, operator, payload, images or model text."""
+    usage = result.get("usage") or {}
+    print(json.dumps({"message": "verification_usage", "trigger": result["trigger"], "model": result["model"],
+                      "status": result["validation_status"], "failed": bool(result["error"]),
+                      "checks_failed": bool(result["checks"]), "duration_s": result["duration_s"],
+                      "tools": len(result["tool_calls"]), "age_s": int((now - _parse(result["observed_at"])).total_seconds()),
+                      **{k: usage.get(k) for k in ("model_calls", "prompt_tokens", "cached_tokens",
+                                                    "output_tokens", "thought_tokens")}}), flush=True)
 
 
 # --- ADK runtime ------------------------------------------------------------------------------------------------
@@ -420,7 +437,7 @@ async def _run_adk(payload: str, state: dict, settings: Settings, pictures: list
 
     runner = InMemoryRunner(agent=build_agent(settings.gemini_model), app_name="asapify")
     text, results = "", []
-    usage = {"model_calls": 0, "prompt_tokens": 0, "output_tokens": 0, "thought_tokens": 0}
+    usage = {"model_calls": 0, "prompt_tokens": 0, "output_tokens": 0, "thought_tokens": 0, "cached_tokens": 0}
     try:
         session = await runner.session_service.create_session(app_name="asapify", user_id="engine", state=state)
         images = [types.Part.from_bytes(data=p.data, mime_type=p.mime) for p in pictures]
@@ -432,6 +449,7 @@ async def _run_adk(payload: str, state: dict, settings: Settings, pictures: list
             if meta is not None:
                 usage["model_calls"] += 1
                 usage["prompt_tokens"] += meta.prompt_token_count or 0
+                usage["cached_tokens"] += meta.cached_content_token_count or 0  # already included in prompt_tokens
                 usage["output_tokens"] += meta.candidates_token_count or 0
                 usage["thought_tokens"] += meta.thoughts_token_count or 0
             if event.is_final_response() and event.content and event.content.parts:

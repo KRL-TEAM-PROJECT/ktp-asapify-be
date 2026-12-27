@@ -43,9 +43,10 @@ class NotificationsDeploy(Deploy):
                         'NOTIFICATION_MODE=dry_run', 'TELEGRAM_ENABLED=false',
                         f'ASAPIFY_VERSION={version}', f'ASAPIFY_PUBLIC_ORIGIN={public_origin.rstrip("/")}',
                         f'NOTIFICATION_TASK_CALLER={self.caller}'])
+        # This private service also decodes both satellite feeds. Preserve headroom for the 240 s engine budget.
         self.run('run', 'deploy', 'asapify-notify', f'--image={self.image(version)}', f'--region={self.region}',
                  f'--service-account={self.worker}', '--no-allow-unauthenticated', '--port=8080',
-                 '--min=0', '--max=2', '--cpu=1', '--memory=512Mi', '--timeout=60', '--concurrency=4',
+                 '--min=0', '--max=2', '--cpu=1', '--memory=1Gi', '--timeout=300', '--concurrency=4',
                  '--update-env-vars=' + env)
         service = self.run('run', 'services', 'describe', 'asapify-notify', f'--region={self.region}', read=True)
         url = service['status']['url'] if service else 'https://WORKER_URL.run.app'

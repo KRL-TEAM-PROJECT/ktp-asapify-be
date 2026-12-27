@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 
 import httpx
 
@@ -94,6 +95,8 @@ def _peat_shapes() -> dict:
 
 
 _windows: dict[tuple, dict] = {}
+_windows_lock = Lock()
+MAX_GRIDS = 4   # two satellites plus room for a grid change on each
 
 
 def _region_windows(area, regions: tuple[Region, ...]) -> dict[str, tuple]:
@@ -101,9 +104,10 @@ def _region_windows(area, regions: tuple[Region, ...]) -> dict[str, tuple]:
     import numpy as np
     import shapely
 
-    key = (str(area.crs), area.shape, tuple(round(v, 1) for v in area.area_extent))
-    if key in _windows:
-        return _windows[key]
+    key = (str(area.crs), area.shape, tuple(round(v, 1) for v in area.area_extent), tuple(regions))
+    with _windows_lock:
+        if key in _windows:
+            return _windows[key]
     peat = _peat_shapes()
     out = {}
     for r in regions:
@@ -120,8 +124,11 @@ def _region_windows(area, regions: tuple[Region, ...]) -> dict[str, tuple]:
         inside = np.isfinite(lon) & (lon >= w) & (lon < e) & (lat >= s) & (lat < n)
         on_peat = inside & shapely.contains_xy(peat[r.id], lon, lat) if r.id in peat else np.zeros_like(inside)
         out[r.id] = (slice(r0, r1), slice(c0, c1), inside, on_peat, lat, lon)
-    _windows[key] = out
-    return out
+    # Build outside the lock. Eviction never modifies a window still being used by another request.
+    with _windows_lock:
+        if key not in _windows and len(_windows) >= MAX_GRIDS:
+            _windows.pop(next(iter(_windows)))
+        return _windows.setdefault(key, out)
 
 
 def read_slot(sat: Satellite, paths: list[Path], regions: tuple[Region, ...],
@@ -143,13 +150,15 @@ def read_slot(sat: Satellite, paths: list[Path], regions: tuple[Region, ...],
     # one read per band of the block that holds every region: slicing per region would decode the files 130 times
     r0, r1 = min(w[0].start for w in windows.values()), max(w[0].stop for w in windows.values())
     c0, c1 = min(w[1].start for w in windows.values()), max(w[1].stop for w in windows.values())
-    mwir = np.asarray(scn[sat.mwir][r0:r1, c0:c1].values, dtype="float64")
-    lwir = np.asarray(scn[sat.lwir][r0:r1, c0:c1].values, dtype="float64")
+    # Keep both crops at the decoder's precision. Promote only the selected pixels, before any arithmetic.
+    mwir = scn[sat.mwir][r0:r1, c0:c1].values
+    lwir = scn[sat.lwir][r0:r1, c0:c1].values
     out = {}
     for region_id, (rows, cols, inside, on_peat, lat, lon) in windows.items():
         block = (slice(rows.start - r0, rows.stop - r0), slice(cols.start - c0, cols.stop - c0))
-        out[region_id] = region_thermal(mwir[block][inside], lwir[block][inside], on_peat[inside], lat[inside],
-                                        lon[inside], cfg)
+        out[region_id] = region_thermal(np.asarray(mwir[block][inside], dtype="float64"),
+                                        np.asarray(lwir[block][inside], dtype="float64"),
+                                        on_peat[inside], lat[inside], lon[inside], cfg)
     return out
 
 
