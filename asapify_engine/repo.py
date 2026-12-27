@@ -61,8 +61,10 @@ class FirestoreRepo:
     def alert_regions(self) -> list[dict]:
         """The regions whose current status is ALERT: what the automatic publication looks at every minute, usually a
         handful of reads (a single-field equality, so Firestore's automatic index serves it)."""
-        return [{**s.to_dict(), "id": s.id}
-                for s in self.regions.where(filter=FieldFilter("status", "==", "ALERT")).stream()]
+        query = self.regions.where(filter=FieldFilter("status", "==", "ALERT"))
+        # The sweep uses only the summary and document ID. Projection reduces bytes, not document charges.
+        return [{"id": s.id, "verification": s.to_dict().get("verification")}
+                for s in query.select(["verification"]).stream()]
 
     def get_baseline(self, region_id: str) -> dict | None:
         doc = self.db.collection("engine_baselines").document(region_id).get()

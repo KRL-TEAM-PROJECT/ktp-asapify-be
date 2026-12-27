@@ -92,6 +92,8 @@ draft_operator_alert:
 
 
 def build_agent(model: str | BaseLlm) -> Agent:
+    # Flash-Lite ignores sampling overrides. Keep production Flash unchanged unless explicitly configured.
+    lite = (model if isinstance(model, str) else model.model) == "gemini-3.5-flash-lite"
     if isinstance(model, str):   # Gemini Enterprise answers 429 under shared load: up to 2 retries after 2 s and 4 s
         model = Gemini(model=model, retry_options=types.HttpRetryOptions(attempts=3, initial_delay=2.0, max_delay=8.0))
     return Agent(
@@ -102,7 +104,7 @@ def build_agent(model: str | BaseLlm) -> Agent:
         tools=[fetch_firms_data],
         before_tool_callback=limit_tool_calls,
         generate_content_config=types.GenerateContentConfig(
-            temperature=0.2, max_output_tokens=MAX_OUTPUT_TOKENS,
+            temperature=None if lite else 0.2, max_output_tokens=MAX_OUTPUT_TOKENS,
             # MINIMAL gave the same verdicts as LOW on live FIRMS data (13 Oct), ~30% faster, no thought tokens
             thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL)),
     )

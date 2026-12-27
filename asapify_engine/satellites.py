@@ -10,12 +10,16 @@ the ones on KHG peat are marked. Pixel windows are computed from the satellite g
 """
 from __future__ import annotations
 
+import bz2
 import json
+import shutil
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 
 import httpx
 
@@ -94,6 +98,8 @@ def _peat_shapes() -> dict:
 
 
 _windows: dict[tuple, dict] = {}
+_windows_lock = Lock()
+MAX_GRIDS = 4   # two satellites plus room for a grid change on each
 
 
 def _region_windows(area, regions: tuple[Region, ...]) -> dict[str, tuple]:
@@ -101,9 +107,10 @@ def _region_windows(area, regions: tuple[Region, ...]) -> dict[str, tuple]:
     import numpy as np
     import shapely
 
-    key = (str(area.crs), area.shape, tuple(round(v, 1) for v in area.area_extent))
-    if key in _windows:
-        return _windows[key]
+    key = (str(area.crs), area.shape, tuple(round(v, 1) for v in area.area_extent), tuple(regions))
+    with _windows_lock:
+        if key in _windows:
+            return _windows[key]
     peat = _peat_shapes()
     out = {}
     for r in regions:
@@ -120,36 +127,89 @@ def _region_windows(area, regions: tuple[Region, ...]) -> dict[str, tuple]:
         inside = np.isfinite(lon) & (lon >= w) & (lon < e) & (lat >= s) & (lat < n)
         on_peat = inside & shapely.contains_xy(peat[r.id], lon, lat) if r.id in peat else np.zeros_like(inside)
         out[r.id] = (slice(r0, r1), slice(c0, c1), inside, on_peat, lat, lon)
-    _windows[key] = out
-    return out
+    # Build outside the lock. Eviction never modifies a window still being used by another request.
+    with _windows_lock:
+        if key not in _windows and len(_windows) >= MAX_GRIDS:
+            _windows.pop(next(iter(_windows)))
+        return _windows.setdefault(key, out)
+
+
+def _load_hsd(sat: Satellite, paths: list[Path]):
+    """Use the pinned AHI reader with a finalizer that cannot retain its own file handler."""
+    from satpy.dataset import DataQuery
+    from satpy.readers.ahi_hsd import AHIHSDFileHandler
+    from satpy.readers.core.config import configs_for_reader
+    from satpy.readers.core.loading import load_reader
+
+    class LocalHSD(AHIHSDFileHandler):
+        # Satpy 0.60 registers weakref.finalize(self, self._cleanup). A bound callback keeps self alive.
+        @staticmethod
+        def _cleanup():
+            """Only uncompressed inputs reach this handler. Their lifetime belongs to the caller."""
+
+    reader = load_reader(next(configs_for_reader(sat.reader)))
+    # This config belongs to a single reader. Never modify a shared Satpy class or the process temp directory.
+    for spec in reader.config["file_types"].values():
+        if spec["file_reader"] is AHIHSDFileHandler:
+            spec["file_reader"] = LocalHSD
+    filenames = reader.select_files_from_pathnames([str(p) for p in paths])
+    if not filenames or len(filenames) != len(paths):
+        raise ValueError("Unrecognised HSD segment")
+    reader.create_storage_items(filenames, fh_kwargs=dict(sat.reader_kwargs))
+    return reader.load([DataQuery(name=b, calibration="brightness_temperature") for b in (sat.mwir, sat.lwir)])
+
+
+@contextmanager
+def _bands(sat: Satellite, paths: list[Path]):
+    """Keep temporary HSD segments in the scope of a single decode, including on errors."""
+    if sat.reader != "ahi_hsd":
+        from satpy import Scene
+
+        scene = Scene(reader=sat.reader, filenames=[str(p) for p in paths], reader_kwargs=dict(sat.reader_kwargs))
+        scene.load([sat.mwir, sat.lwir], calibration="brightness_temperature")
+        yield scene
+        return
+    with tempfile.TemporaryDirectory(prefix="ahi-hsd-") as folder:
+        bands = []
+        for path in paths:
+            if path.suffix == ".bz2":
+                dest = Path(folder) / path.stem
+                with bz2.open(path, "rb") as src, dest.open("xb") as dst:
+                    shutil.copyfileobj(src, dst, length=1 << 20)
+                path = dest
+            bands.append(path)
+        yield _load_hsd(sat, bands)
 
 
 def read_slot(sat: Satellite, paths: list[Path], regions: tuple[Region, ...],
               cfg: ContextConfig = ContextConfig()) -> dict[str, RegionThermal]:
     """Decode one slot and score every region the satellite can see."""
     import dask
-    import numpy as np
-    # small chunks, set before satpy's readers are imported (they read it once): only the chunks under the regions
-    # are decoded. On one vCPU (11 October slot) both satellites took ~50 s and 740 MB with dask's 128 MiB default,
-    # ~20 s and ~200 MB with 4 MiB.
+    # Configure before Satpy imports its readers. Larger chunks increase the worker peak.
     dask.config.set({"array.chunk-size": DASK_CHUNK})
-    from satpy import Scene
+    # Dask reads lazily. Keep all bands alive until the selected pixels have been materialized.
+    with _bands(sat, paths) as scn:
+        return _score_bands(sat, scn, regions, cfg)
 
-    scn = Scene(reader=sat.reader, filenames=[str(p) for p in paths], reader_kwargs=dict(sat.reader_kwargs))
-    scn.load([sat.mwir, sat.lwir], calibration="brightness_temperature")
+
+def _score_bands(sat: Satellite, scn, regions: tuple[Region, ...], cfg: ContextConfig) -> dict[str, RegionThermal]:
+    import numpy as np
+
     windows = _region_windows(scn[sat.mwir].attrs["area"], regions)
     if not windows:
         return {}
     # one read per band of the block that holds every region: slicing per region would decode the files 130 times
     r0, r1 = min(w[0].start for w in windows.values()), max(w[0].stop for w in windows.values())
     c0, c1 = min(w[1].start for w in windows.values()), max(w[1].stop for w in windows.values())
-    mwir = np.asarray(scn[sat.mwir][r0:r1, c0:c1].values, dtype="float64")
-    lwir = np.asarray(scn[sat.lwir][r0:r1, c0:c1].values, dtype="float64")
+    # Keep both crops at the decoder's precision. Promote only the selected pixels, before any arithmetic.
+    mwir = scn[sat.mwir][r0:r1, c0:c1].values
+    lwir = scn[sat.lwir][r0:r1, c0:c1].values
     out = {}
     for region_id, (rows, cols, inside, on_peat, lat, lon) in windows.items():
         block = (slice(rows.start - r0, rows.stop - r0), slice(cols.start - c0, cols.stop - c0))
-        out[region_id] = region_thermal(mwir[block][inside], lwir[block][inside], on_peat[inside], lat[inside],
-                                        lon[inside], cfg)
+        out[region_id] = region_thermal(np.asarray(mwir[block][inside], dtype="float64"),
+                                        np.asarray(lwir[block][inside], dtype="float64"),
+                                        on_peat[inside], lat[inside], lon[inside], cfg)
     return out
 
 

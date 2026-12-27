@@ -244,7 +244,7 @@ def test_adk_loop_runs_the_tool_and_returns_the_final_yaml(monkeypatch):
                     else types.Part(function_call=types.FunctionCall(name="fetch_firms_data", args={"hours_window": 24})))
             yield LlmResponse(content=types.Content(role="model", parts=[part]),
                               usage_metadata=types.GenerateContentResponseUsageMetadata(
-                                  prompt_token_count=100, candidates_token_count=20))
+                                  prompt_token_count=100, candidates_token_count=20, cached_content_token_count=25))
 
     real_build = agent_module.build_agent
     monkeypatch.setattr(agent_module, "build_agent", lambda model: real_build(ScriptedLlm()))
@@ -253,6 +253,7 @@ def test_adk_loop_runs_the_tool_and_returns_the_final_yaml(monkeypatch):
     assert record["error"] is None, record["raw_output"]
     assert record["validation_status"] == "CONFIRMED" and record["tool_calls"][0]["hotspot_count"] == 1
     assert record["usage"]["model_calls"] == 2 and record["usage"]["prompt_tokens"] == 200
+    assert record["usage"]["cached_tokens"] == 50
 
 
 def test_the_images_reach_the_model_through_the_real_adk_runner(monkeypatch):

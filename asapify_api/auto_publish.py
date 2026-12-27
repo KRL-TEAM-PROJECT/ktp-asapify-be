@@ -14,7 +14,7 @@ from asapify_engine.regions import load_regions
 
 from . import engine_routes
 from .core import ApiProblem
-from .publication import AUTO_ACTOR, auto_publish_at
+from .publication import AUTO_ACTOR, auto_publish_at, publish_until
 
 
 def auto_publish(repo, now: datetime) -> list[dict]:
@@ -24,6 +24,10 @@ def auto_publish(repo, now: datetime) -> list[dict]:
         region, latest = regions.get(doc.get("id")), doc.get("verification") or {}
         when = auto_publish_at(latest)
         if region is None or when is None or now < when or not latest.get("id"):
+            continue
+        # The decision transaction still rechecks eligibility. Don't reopen it each minute for expired slots.
+        until = publish_until(latest)
+        if until is not None and now >= until:
             continue
         try:
             result = engine_routes.decide_verification(repo, region, latest["id"], "publish", caption=None, reason=None,
