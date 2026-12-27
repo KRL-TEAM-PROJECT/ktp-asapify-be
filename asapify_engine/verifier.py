@@ -171,13 +171,19 @@ def check_consistency(verdict: AgentVerdict, results: list[dict], imagery_shown:
         if verdict.validation_status != "NEEDS_MANUAL_REVIEW" or data.firms_hotspot_count:
             problems.append("decided without any FIRMS result")
         return problems
-    if data.firms_hotspot_count not in {r["hotspot_count"] for r in found}:
+    count, high = data.firms_hotspot_count, data.highest_brightness_temp
+    confirmed = verdict.validation_status == "CONFIRMED"
+    if firms.select_result(found, count, high, confirmed=confirmed) is not None:
+        return problems
+    if not any(r.get("hotspot_count") == count for r in found):
         problems.append("firms_hotspot_count matches no FIRMS result")
-    highs = [r["highest_brightness_temp_k"] for r in found if r["highest_brightness_temp_k"] is not None]
-    if data.highest_brightness_temp is not None and not any(abs(data.highest_brightness_temp - h) <= 0.05 for h in highs):
+    elif high is not None and not any(h is not None and h - 0.05 <= high <= h + 0.05
+                                      for h in (r.get("highest_brightness_temp_k") for r in found)):
         problems.append("highest_brightness_temp matches no FIRMS result")
-    if verdict.validation_status == "CONFIRMED" and not any(r.get("confident_count") for r in found):
+    elif confirmed and not any(r.get("confident_count") for r in found):
         problems.append("CONFIRMED without a nominal- or high-confidence hotspot")
+    else:
+        problems.append("no single FIRMS result supports this verdict")
     return problems
 
 
@@ -273,12 +279,15 @@ def build_payload(region: Region, record: dict, trigger: str, now: datetime, ima
 
 
 def _evidence(verdict: AgentVerdict | None, found: list[dict]) -> list[dict]:
-    """Hotspots of the tool result the verdict relies on (else the last one), for the operator's map."""
+    """Use the same search as validation. Only fall back to the last search when there was no parsed verdict."""
     if not found:
         return []
-    count = verdict.supporting_data.firms_hotspot_count if verdict else None
-    used = next((r for r in reversed(found) if r["hotspot_count"] == count), found[-1])
-    return used.get("hotspots", [])
+    if verdict is None:
+        return found[-1].get("hotspots", [])
+    data = verdict.supporting_data
+    used = firms.select_result(found, data.firms_hotspot_count, data.highest_brightness_temp,
+                               confirmed=verdict.validation_status == "CONFIRMED")
+    return (used or {}).get("hotspots", [])
 
 
 def location(region: Region, record: dict) -> dict:

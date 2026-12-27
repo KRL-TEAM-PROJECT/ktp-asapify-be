@@ -20,6 +20,22 @@ MAX_DAY_RANGE = 5
 CONFIDENT = {"n", "nominal", "h", "high"}   # VIIRS confidence classes that count as evidence
 
 
+def select_result(results: list[dict], count: int | None, highest_k: float | None, *, confirmed: bool) -> dict | None:
+    """Match all cited figures to one successful search. Prefer the last search only to break a tie."""
+    if count is None:
+        return None
+    for result in reversed(results):
+        if result.get("error") or result.get("hotspot_count") != count:
+            continue
+        high = result.get("highest_brightness_temp_k")
+        if highest_k is not None and (high is None or not high - 0.05 <= highest_k <= high + 0.05):
+            continue
+        if confirmed and not 0 < (result.get("confident_count") or 0) <= count:
+            continue
+        return result
+    return None
+
+
 def fetch_firms(
     map_key: str,
     source: str,
