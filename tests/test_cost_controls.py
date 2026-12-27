@@ -1,6 +1,5 @@
 """Offline cost and memory regressions. No provider or live database is needed."""
 import json
-import sys
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -108,10 +107,7 @@ def test_decoder_promotes_selected_pixels_before_scoring(monkeypatch, dtype):
             return Band(self.values[item])
 
     scene = {sat.mwir: Band(mwir), sat.lwir: Band(lwir)}
-    class Scene(dict):
-        def load(self, *a, **kw):
-            pass
-    monkeypatch.setitem(sys.modules, "satpy", SimpleNamespace(Scene=lambda **kw: Scene(scene)))
+    monkeypatch.setattr(satellites, "_load_hsd", lambda *a: scene)
     windows = {REGION.id: (slice(0, 20), slice(0, 20), inside, peat, lat, lon)}
     monkeypatch.setattr(satellites, "_region_windows", lambda *a: windows)
     expected = satellites.region_thermal(mwir.astype("float64")[inside], lwir.astype("float64")[inside],

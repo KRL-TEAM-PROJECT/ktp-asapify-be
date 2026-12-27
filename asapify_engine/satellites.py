@@ -10,8 +10,11 @@ the ones on KHG peat are marked. Pixel windows are computed from the satellite g
 """
 from __future__ import annotations
 
+import bz2
 import json
+import shutil
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -131,19 +134,67 @@ def _region_windows(area, regions: tuple[Region, ...]) -> dict[str, tuple]:
         return _windows.setdefault(key, out)
 
 
+def _load_hsd(sat: Satellite, paths: list[Path]):
+    """Use the pinned AHI reader with a finalizer that cannot retain its own file handler."""
+    from satpy.dataset import DataQuery
+    from satpy.readers.ahi_hsd import AHIHSDFileHandler
+    from satpy.readers.core.config import configs_for_reader
+    from satpy.readers.core.loading import load_reader
+
+    class LocalHSD(AHIHSDFileHandler):
+        # Satpy 0.60 registers weakref.finalize(self, self._cleanup). A bound callback keeps self alive.
+        @staticmethod
+        def _cleanup():
+            """Only uncompressed inputs reach this handler. Their lifetime belongs to the caller."""
+
+    reader = load_reader(next(configs_for_reader(sat.reader)))
+    # This config belongs to a single reader. Never modify a shared Satpy class or the process temp directory.
+    for spec in reader.config["file_types"].values():
+        if spec["file_reader"] is AHIHSDFileHandler:
+            spec["file_reader"] = LocalHSD
+    filenames = reader.select_files_from_pathnames([str(p) for p in paths])
+    if not filenames or len(filenames) != len(paths):
+        raise ValueError("Unrecognised HSD segment")
+    reader.create_storage_items(filenames, fh_kwargs=dict(sat.reader_kwargs))
+    return reader.load([DataQuery(name=b, calibration="brightness_temperature") for b in (sat.mwir, sat.lwir)])
+
+
+@contextmanager
+def _bands(sat: Satellite, paths: list[Path]):
+    """Keep temporary HSD segments in the scope of a single decode, including on errors."""
+    if sat.reader != "ahi_hsd":
+        from satpy import Scene
+
+        scene = Scene(reader=sat.reader, filenames=[str(p) for p in paths], reader_kwargs=dict(sat.reader_kwargs))
+        scene.load([sat.mwir, sat.lwir], calibration="brightness_temperature")
+        yield scene
+        return
+    with tempfile.TemporaryDirectory(prefix="ahi-hsd-") as folder:
+        bands = []
+        for path in paths:
+            if path.suffix == ".bz2":
+                dest = Path(folder) / path.stem
+                with bz2.open(path, "rb") as src, dest.open("xb") as dst:
+                    shutil.copyfileobj(src, dst, length=1 << 20)
+                path = dest
+            bands.append(path)
+        yield _load_hsd(sat, bands)
+
+
 def read_slot(sat: Satellite, paths: list[Path], regions: tuple[Region, ...],
               cfg: ContextConfig = ContextConfig()) -> dict[str, RegionThermal]:
     """Decode one slot and score every region the satellite can see."""
     import dask
-    import numpy as np
-    # small chunks, set before satpy's readers are imported (they read it once): only the chunks under the regions
-    # are decoded. On one vCPU (11 October slot) both satellites took ~50 s and 740 MB with dask's 128 MiB default,
-    # ~20 s and ~200 MB with 4 MiB.
+    # Configure before Satpy imports its readers. Larger chunks increase the worker peak.
     dask.config.set({"array.chunk-size": DASK_CHUNK})
-    from satpy import Scene
+    # Dask reads lazily. Keep all bands alive until the selected pixels have been materialized.
+    with _bands(sat, paths) as scn:
+        return _score_bands(sat, scn, regions, cfg)
 
-    scn = Scene(reader=sat.reader, filenames=[str(p) for p in paths], reader_kwargs=dict(sat.reader_kwargs))
-    scn.load([sat.mwir, sat.lwir], calibration="brightness_temperature")
+
+def _score_bands(sat: Satellite, scn, regions: tuple[Region, ...], cfg: ContextConfig) -> dict[str, RegionThermal]:
+    import numpy as np
+
     windows = _region_windows(scn[sat.mwir].attrs["area"], regions)
     if not windows:
         return {}

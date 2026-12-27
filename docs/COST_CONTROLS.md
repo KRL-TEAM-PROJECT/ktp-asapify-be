@@ -5,6 +5,14 @@ model default and daily run limit unchanged. Use the existing test environment a
 
 ## What changed
 
+* A warm worker must release every Himawari segment at the end of each slot. Satpy 0.60 registers a
+  bound cleanup method as its own weakref finalizer. In the local replay both the file handler and
+  the decompressed file survived garbage collection until process exit. Cloud Run's writable
+  [filesystem consumes instance memory](https://docs.cloud.google.com/run/docs/container-contract#file_system).
+  The worker now streams each compressed segment into a private temporary directory. The directory
+  stays open through lazy pixel evaluation and is cleaned up on success or exception. The per-call
+  HSD reader uses a static finalizer on plain files. Other readers and the caller's files are untouched.
+  Recheck this adapter on Satpy upgrades. Remove the workaround when the upstream lifetime is fixed.
 * The decoder keeps both cropped bands at their input precision. It promotes selected pixels to float64
   before any thermal arithmetic. Window masks are cached for up to four grid and region combinations per
   process. Evicted masks are recomputed on demand. This reduces transient allocations on float32 inputs.
@@ -27,6 +35,20 @@ model default and daily run limit unchanged. Use the existing test environment a
   temperature setting on this model. No script, deployment or default selects it. Verify supported
   [request parameters](https://docs.cloud.google.com/gemini/platform/models/guides/gemini-3-5-flash-lite)
   and [prices](https://cloud.google.com/model-garden/pricing) before any separately approved evaluation.
+
+## Offline evidence and limitations
+
+* `tests/test_hsd_lifetime.py` builds compressed full-size HSD segments and runs the installed reader
+  twice in one process. It checks file lifetime, weak references, partial archives, failed loads,
+  delayed computation errors and overlapping calls. No external satellite feed is required.
+* A separate accelerated replay used the same synthetic HSD and NetCDF inputs on one CPU per process.
+  Across 192 cycles the base and the initial draft retained four HSD files per cycle, about 23.08 MiB.
+  The revised patch retained zero after every cycle. Both satellite summaries and all 12,480 region
+  records matched the base. This isolates one failure mechanism. It cannot attribute each production
+  restart or substitute for a 48-hour run on representative source files in a 1 GiB worker.
+* `tests/test_verification_parity.py` intercepts SDK requests before transport and scripts responses for
+  12 paired cases. It checks the prompt, images, tool round trip, counters, fallback and publication
+  window. It measures neither live model quality nor provider latency, billing or delivery.
 
 ## Acceptance and rollback
 
