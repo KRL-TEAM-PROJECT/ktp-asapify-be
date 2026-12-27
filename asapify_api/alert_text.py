@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timedelta, timezone
 
+from asapify_engine import firms
 from asapify_engine.regions import PROVINCE_NAMES, Region
 
 WIB = timezone(timedelta(hours=7), "UTC+7")
@@ -37,9 +38,11 @@ def _slot(observed_at: str | None) -> str | None:
 def _firms(verification: dict) -> str | None:
     """The FIRMS result the verdict relies on, with the area and time searched. Only numbers a tool call returned: a
     count the model gave that no FIRMS result matches (the backend sends that to manual review) is left out."""
-    count = (verification.get("supporting_data") or {}).get("firms_hotspot_count")
-    calls = [c for c in verification.get("tool_calls") or [] if not c.get("error")]
-    used = next((c for c in reversed(calls) if c.get("hotspot_count") == count), None) if count is not None else None
+    data = verification.get("supporting_data") or {}
+    count = data.get("firms_hotspot_count")
+    status = verification.get("agent_validation_status") or verification.get("validation_status")
+    used = firms.select_result(verification.get("tool_calls") or [], count, data.get("highest_brightness_temp"),
+                               confirmed=status == "CONFIRMED")
     if used is None:
         return None
     confident = f" ({used['confident_count']} nominal or high confidence)" if used.get("confident_count") is not None else ""
